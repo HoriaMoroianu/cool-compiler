@@ -121,7 +121,7 @@ public class Compiler {
 
         // Stop before semantic analysis phase, in case errors occurred.
         if (lexicalSyntaxErrors) {
-            System.err.println("Compilation halted");
+            System.out.println("Compilation halted");
             return;
         }
 
@@ -134,17 +134,17 @@ public class Compiler {
 
         // Check for inheritance errors
         if (SymbolTable.hasSemanticErrors()) {
-            System.err.println("Compilation halted");
+            System.out.println("Compilation halted");
             return;
         }
 
         // Semantic analysis
         ast.accept(new DefinitionPassVisitor());
         ast.accept(new ResolutionPassVisitor());
-//        SymbolTable.checkForMain();
+        SymbolTable.checkForMain();
 
         if (SymbolTable.hasSemanticErrors()) {
-            System.err.println("Compilation halted");
+            System.out.println("Compilation halted");
             return;
         }
     }
