@@ -1,0 +1,143 @@
+package cool.semantic.symbols;
+
+import cool.semantic.Scope;
+
+import java.util.*;
+
+public class ClassSymbol extends Symbol implements Scope {
+    private ClassSymbol parent;
+    private final Map<String, Symbol> symbols = new LinkedHashMap<>();
+
+    public ClassSymbol(String name, ClassSymbol parent) {
+        super(name);
+        this.parent = parent;
+    }
+
+    public List<String> hasCycle(ClassSymbol child) {
+        if (this.name.equals(child.name)) {
+            return new ArrayList<>(List.of(name));
+        }
+
+        if (parent == null) {
+            return null;
+        }
+
+        var path = parent.hasCycle(child);
+        if (path != null) {
+            path.add(name);
+            return path;
+        }
+        // No cycle found
+        return null;
+    }
+
+    public boolean isSubtypeOf(ClassSymbol other) {
+        if (other == null) {
+            return false;
+        }
+        if (other.name.equals("Object") || this.equals(other)) {
+            return true;
+        }
+        if (other.name.equals("SELF_TYPE")) {
+            return false;
+        }
+        if (parent == null) {
+            return false;
+        }
+        return parent.isSubtypeOf(other);
+    }
+
+    public ClassSymbol lowestUpperBound(ClassSymbol other) {
+        // lub(SELF_TYPE c, SELF_TYPE c) = SELF_TYPE c
+        if (this.name.equals("SELF_TYPE") && other.name.equals("SELF_TYPE") && this.parent.equals(other.parent)) {
+            return this;
+        }
+        // lub (SELF_TYPE c, T) = lub(c, T)
+        if (this.name.equals("SELF_TYPE")) {
+            return this.parent.lowestUpperBound(other);
+        }
+        // lub (T, SELF_TYPE c) = lub(T, c)
+        if (other.name.equals("SELF_TYPE")) {
+            return this.lowestUpperBound(other.parent);
+        }
+
+        Set<ClassSymbol> thisAncestors = new HashSet<>();
+        ClassSymbol current = this;
+        while (current != null) {
+            thisAncestors.add(current);
+            current = current.getParent();
+        }
+
+        current = other;
+        while (current != null) {
+            if (thisAncestors.contains(current)) {
+                return current;
+            }
+            current = current.getParent();
+        }
+        return null;
+    }
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) {
+            return true;
+        }
+        if (!(o instanceof ClassSymbol other)) {
+            return false;
+        }
+        return this.name.equals(other.name);
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hash(name);
+    }
+
+    @Override
+    public boolean add(Symbol sym) {
+        if (symbols.containsKey(sym.getName()))
+            return false;
+
+        symbols.put(sym.getName(), sym);
+        return true;
+    }
+
+    @Override
+    public Symbol lookup(String name) {
+        var sym = symbols.get(name);
+        if (sym != null)
+            return sym;
+
+        if (parent != null)
+            return parent.lookup(name);
+
+        return null;
+    }
+
+    @Override
+    public ClassSymbol getParent() {
+        return parent;
+    }
+
+    @Override
+    public ClassSymbol getClosestClass() {
+        return this;
+    }
+
+    public void setParent(ClassSymbol parent) {
+        this.parent = parent;
+    }
+
+    public Map<String, Symbol> getSymbols() {
+        return symbols;
+    }
+
+    public void removeSymbol(String name) {
+        symbols.remove(name);
+    }
+
+    public boolean isConcreteSelfType() {
+        return this.name.equals("SELF_TYPE") && this.parent != null;
+    }
+}
