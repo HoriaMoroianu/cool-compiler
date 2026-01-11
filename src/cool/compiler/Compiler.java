@@ -1,5 +1,6 @@
 package cool.compiler;
 
+import cool.asmgen.AsmGenVisitor;
 import cool.ast.ASTConstructor;
 import cool.ast.ASTNode;
 import cool.semantic.DefinitionPassVisitor;
@@ -147,5 +148,9 @@ public class Compiler {
             System.out.println("Compilation halted");
             return;
         }
+
+        // Code generation
+        var asmCode = ast.accept(new AsmGenVisitor());
+        System.out.println(asmCode.render());
     }
 }
