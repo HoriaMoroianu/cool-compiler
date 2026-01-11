@@ -8,6 +8,9 @@ public class ClassSymbol extends Symbol implements Scope {
     private ClassSymbol parent;
     private final Map<String, Symbol> symbols = new LinkedHashMap<>();
 
+    public Integer index;
+    public Integer maxIndexInSubtree;
+
     public ClassSymbol(String name, ClassSymbol parent) {
         super(name);
         this.parent = parent;
@@ -115,14 +118,18 @@ public class ClassSymbol extends Symbol implements Scope {
         return null;
     }
 
-    @Override
-    public ClassSymbol getParent() {
-        return parent;
+    public boolean isConcreteSelfType() {
+        return this.name.equals("SELF_TYPE") && this.parent != null;
     }
 
     @Override
     public ClassSymbol getClosestClass() {
         return this;
+    }
+
+    @Override
+    public ClassSymbol getParent() {
+        return parent;
     }
 
     public void setParent(ClassSymbol parent) {
@@ -135,9 +142,5 @@ public class ClassSymbol extends Symbol implements Scope {
 
     public void removeSymbol(String name) {
         symbols.remove(name);
-    }
-
-    public boolean isConcreteSelfType() {
-        return this.name.equals("SELF_TYPE") && this.parent != null;
     }
 }

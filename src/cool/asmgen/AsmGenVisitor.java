@@ -2,10 +2,12 @@ package cool.asmgen;
 
 import cool.ast.ASTNode;
 import cool.ast.ASTVisitor;
+import cool.semantic.SymbolTable;
+import cool.semantic.symbols.ClassSymbol;
 import org.stringtemplate.v4.ST;
 import org.stringtemplate.v4.STGroupFile;
 
-import java.util.LinkedHashMap;
+import java.util.*;
 
 public class AsmGenVisitor implements ASTVisitor<ST> {
     private final STGroupFile templates = new STGroupFile("cool/asmgen/templates.stg");
@@ -13,6 +15,13 @@ public class AsmGenVisitor implements ASTVisitor<ST> {
     // Maps to store constants with their assigned label numbers
     private final LinkedHashMap<String, Integer> stringConstants = new LinkedHashMap<>();
     private final LinkedHashMap<Integer, Integer> intConstants = new LinkedHashMap<>();
+    private Integer classCount;
+
+    public AsmGenVisitor() {
+        stringConstants.put("", 0); // Reserve label 0 for empty string
+        intConstants.put(0, 0);     // Reserve label 0 for integer
+        classCount = SymbolTable.PROGRAM_TYPES.size() - 1; // Exclude SELF_TYPE
+    }
 
     @Override
     public ST visit(ASTNode.IntLiteral intLiteral) {
@@ -141,6 +150,94 @@ public class AsmGenVisitor implements ASTVisitor<ST> {
 
     @Override
     public ST visit(ASTNode.Program program) {
-        return templates.getInstanceOf("program");
+        var progST = templates.getInstanceOf("program");
+        annotateClassHierarchy();
+        populateClassTables(progST);
+
+        progST.add("intConstants", getIntConstantsST());
+        progST.add("stringConstants", getStringConstantsST());
+        return progST;
+    }
+
+    private void populateClassTables(ST progST) {
+        var classNames = templates.getInstanceOf("sequence");
+        var classObjects = templates.getInstanceOf("sequence");
+        for (var className : stringConstants.keySet()) {
+            if (className.isEmpty()) {
+                continue;
+            }
+
+            ST nameTemplate = templates.getInstanceOf("classNameEntry");
+            nameTemplate.add("label", stringConstants.get(className));
+            classNames.add("e", nameTemplate);
+
+            ST objTemplate = templates.getInstanceOf("classObjEntry");
+            objTemplate.add("className", className);
+            classObjects.add("e", objTemplate);
+        }
+        progST.add("classNameTab", classNames);
+        progST.add("classObjTab", classObjects);
+    }
+
+    private ST getStringConstantsST() {
+        ST strings = templates.getInstanceOf("sequence");
+        for (var entry : stringConstants.entrySet()) {
+            ST template = templates.getInstanceOf("stringConstant");
+            String string = entry.getKey();
+            int sizeInWords = 5 + string.length() / 4; // Round up to nearest word
+
+            template.add("label", entry.getValue());
+            template.add("str", string);
+            template.add("strSizeLabel", intConstants.get(string.length()));
+            template.add("size", sizeInWords);
+            strings.add("e", template);
+        }
+        return strings;
+    }
+
+    private ST getIntConstantsST() {
+        ST ints = templates.getInstanceOf("sequence");
+        for (var entry : intConstants.entrySet()) {
+            ST template = templates.getInstanceOf("intConstant");
+            template.add("label", entry.getValue());
+            template.add("value", entry.getKey());
+            ints.add("e", template);
+        }
+        return ints;
+    }
+
+    private void annotateClassHierarchy() {
+        Set<ClassSymbol> visited = new HashSet<>();
+        Stack<ClassSymbol> stack = new Stack<>();
+        stack.push(SymbolTable.OBJECT);
+
+        int classIndex = 0;
+
+        while (!stack.isEmpty()) {
+            var classSymbol = stack.pop();
+            if (visited.contains(classSymbol)) {
+                classSymbol.maxIndexInSubtree = classIndex - 1;
+                continue;
+            }
+
+            // Assign index and record name constants
+            visited.add(classSymbol);
+            classSymbol.index = classIndex++;
+
+            var className = classSymbol.getName();
+            stringConstants.putIfAbsent(className, stringConstants.size());
+            intConstants.putIfAbsent(className.length(), intConstants.size());
+
+            List<ClassSymbol> children = new ArrayList<>(classSymbol.getSymbols().values().stream()
+                    .filter(sym -> sym instanceof ClassSymbol)
+                    .map(sym -> (ClassSymbol) sym)
+                    .toList());
+            Collections.reverse(children);
+
+            stack.push(classSymbol); // Push parent back to stack to process after children
+            for (var child : children) {
+                stack.push(child);
+            }
+        }
     }
 }
