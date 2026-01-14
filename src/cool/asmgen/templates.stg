@@ -42,9 +42,35 @@ class_nameTab:
 class_objTab:
 <classObjTab>
 
+Object_protObj:
+    .word   0
+    .word   3
+    .word   Object_dispTab
+IO_protObj:
+    .word   1
+    .word   3
+    .word   IO_dispTab
+Int_protObj:
+    .word   2
+    .word   4
+    .word   Int_dispTab
+    .word   0
+String_protObj:
+    .word   3
+    .word   5
+    .word   String_dispTab
+    .word   int_const0
+    .asciiz ""
+    .align  2
+Bool_protObj:
+    .word   4
+    .word   4
+    .word   Bool_dispTab
+    .word   0
 <protObjects>
 
 <dispTabs>
+
     .globl  heap_start
 heap_start:
     .word   0
@@ -54,7 +80,9 @@ heap_start:
     .globl  Bool_init
     .globl  Main_init
     .globl  Main.main
+
 <objInits>
+
 <methods>
 >>
 
@@ -89,17 +117,17 @@ protObject(className, classTag, objectSize, attributes) ::= <<
 <className>_protObj:
     .word   <classTag>
     .word   <objectSize>
-    .word   <className>_dispTab
-<attributes>
+    .word   <className>_dispTab <if(attributes)>
+<attributes; separator="\n"><endif>
 >>
 
 attrEntry(attr) ::= <<
     .word   <attr>
 >>
 
-dispTab(className, methods) ::= <<
+dispTable(className, methods) ::= <<
 <className>_dispTab:
-<methods>
+<methods; separator="\n">
 >>
 
 methodEntry(className, methodName) ::= <<

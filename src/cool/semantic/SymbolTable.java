@@ -22,7 +22,7 @@ public class SymbolTable {
 
     private static boolean semanticErrors;
     private static final Set<String> INVALID_INHERITANCE = Set.of("Int", "String", "Bool", "SELF_TYPE");
-    private static final Set<String> INVALID_REDEFINITIONS = Set.of("Object", "IO", "Int", "String", "Bool");
+    public static final Set<String> BASIC_CLASSES = Set.of("Object", "IO", "Int", "String", "Bool");
 
     public static void defineBasicClasses() {
         // TESTER KEEPS STATIC VARIABLES ACROSS RUNS
@@ -93,7 +93,7 @@ public class SymbolTable {
             var classDef = symbolsMap.get(className);
 
             // Check for undefined parent class
-            if (!symbolsMap.containsKey(parentName) && !INVALID_REDEFINITIONS.contains(parentName)) {
+            if (!symbolsMap.containsKey(parentName) && !BASIC_CLASSES.contains(parentName)) {
                 assert classDef.parentType != null;
                 error(classDef.classId.ctx, classDef.parentType.token,
                         "Class " + className + " has undefined parent " + parentName);
@@ -141,7 +141,7 @@ public class SymbolTable {
         }
 
         // Check for redefinition of basic classes
-        if (INVALID_REDEFINITIONS.contains(className)) {
+        if (BASIC_CLASSES.contains(className)) {
             error(classId.ctx, classId.token, "Class " + className + " is redefined");
             return;
         }

@@ -4,6 +4,7 @@ import cool.ast.ASTNode;
 import cool.ast.ASTVisitor;
 import cool.semantic.SymbolTable;
 import cool.semantic.symbols.ClassSymbol;
+import cool.semantic.symbols.IdSymbol;
 import org.stringtemplate.v4.ST;
 import org.stringtemplate.v4.STGroupFile;
 
@@ -17,12 +18,12 @@ public class AsmGenVisitor implements ASTVisitor<ST> {
     private final LinkedHashMap<Integer, Integer> intConstants = new LinkedHashMap<>();
 
     public AsmGenVisitor() {
-        stringConstants.put("", 0); // Reserve label 0 for empty string
-        intConstants.put(0, 0);     // Reserve label 0 for integer
+        registerStringConstant(""); // Reserve label 0 for empty string
     }
 
     @Override
     public ST visit(ASTNode.IntLiteral intLiteral) {
+        registerIntConstant(Integer.parseInt(intLiteral.token.getText()));
         return null;
     }
 
@@ -33,6 +34,7 @@ public class AsmGenVisitor implements ASTVisitor<ST> {
 
     @Override
     public ST visit(ASTNode.StringLiteral stringLiteral) {
+        registerStringConstant(stringLiteral.token.getText());
         return null;
     }
 
@@ -160,21 +162,73 @@ public class AsmGenVisitor implements ASTVisitor<ST> {
     private void populateClassTables(ST progST) {
         var classNames = templates.getInstanceOf("sequence");
         var classObjects = templates.getInstanceOf("sequence");
+        var protObjects = templates.getInstanceOf("sequence");
+        var dispTables = templates.getInstanceOf("sequence");
+
         for (var className : stringConstants.keySet()) {
             if (className.isEmpty()) {
                 continue;
             }
 
+            // Table with class names
             ST nameTemplate = templates.getInstanceOf("classNameEntry");
             nameTemplate.add("label", stringConstants.get(className));
             classNames.add("e", nameTemplate);
 
+            // Table with prot/init labels
             ST objTemplate = templates.getInstanceOf("classObjEntry");
             objTemplate.add("className", className);
             classObjects.add("e", objTemplate);
+
+            // Dispatch tables
+            dispTables.add("e", getDispTableTemplate(className));
+
+            if (SymbolTable.BASIC_CLASSES.contains(className)) {
+                continue; // Basic classes prototypes are handled separately
+            }
+
+            // Prototype objects
+            protObjects.add("e", getProtTemplate(className));
         }
         progST.add("classNameTab", classNames);
         progST.add("classObjTab", classObjects);
+        progST.add("protObjects", protObjects);
+        progST.add("dispTabs", dispTables);
+    }
+
+    private ST getProtTemplate(String className) {
+        ST protTemplate = templates.getInstanceOf("protObject");
+        var classSymbol = SymbolTable.PROGRAM_TYPES.get(className);
+        protTemplate.add("className", className);
+        protTemplate.add("classTag", classSymbol.index);
+        protTemplate.add("objectSize", 3 + classSymbol.attributeOffsets.size());
+        classSymbol.attributeOffsets.keySet().forEach(attrName -> {
+            var attribute = (IdSymbol) classSymbol.lookup(attrName);
+            var defaultValueLabel = switch (attribute.getType().getName()) {
+                case "Int"      -> "int_const0";
+                case "String"   -> "str_const0";
+                case "Bool"     -> "bool_const0";
+                default         -> 0; // null for objects
+            };
+            protTemplate.add("attributes",
+                    templates.getInstanceOf("attrEntry")
+                            .add("attr", defaultValueLabel));
+        });
+        return protTemplate;
+    }
+
+    private ST getDispTableTemplate(String className) {
+        ST dispTableTemplate = templates.getInstanceOf("dispTable");
+        dispTableTemplate.add("className", className);
+        var classSymbol = SymbolTable.PROGRAM_TYPES.get(className);
+        classSymbol.methodOffsets.keySet().forEach(methodName -> {
+            ST methodEntry = templates.getInstanceOf("methodEntry");
+            String definingClass = classSymbol.getDefiningClassName(methodName);
+            methodEntry.add("className", definingClass);
+            methodEntry.add("methodName", methodName.substring(1)); // Remove leading _
+            dispTableTemplate.add("methods", methodEntry);
+        });
+        return dispTableTemplate;
     }
 
     private ST getStringConstantsST() {
@@ -263,6 +317,10 @@ public class AsmGenVisitor implements ASTVisitor<ST> {
             return;
         }
         stringConstants.put(string, stringConstants.size());
-        intConstants.putIfAbsent(string.length(), intConstants.size());
+        registerIntConstant(string.length());
+    }
+
+    private void registerIntConstant(int value) {
+        intConstants.putIfAbsent(value, intConstants.size());
     }
 }
