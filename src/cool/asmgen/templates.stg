@@ -84,3 +84,41 @@ classObjEntry(className) ::= <<
     .word   <className>_protObj
     .word   <className>_init
 >>
+
+protObject(className, classTag, objectSize, attributes) ::= <<
+<className>_protObj:
+    .word   <classTag>
+    .word   <objectSize>
+    .word   <className>_dispTab
+<attributes>
+>>
+
+attrEntry(attr) ::= <<
+    .word   <attr>
+>>
+
+dispTab(className, methods) ::= <<
+<className>_dispTab:
+<methods>
+>>
+
+methodEntry(className, methodName) ::= <<
+    .word   <className>.<methodName>
+>>
+
+mathodDef(methodLabel, instructions) ::= <<
+<methodLabel>:
+    addiu   $sp $sp -12
+    sw      $fp 12($sp)
+    sw      $s0 8($sp)
+    sw      $ra 4($sp)
+    addiu   $fp $sp 4
+    move    $s0 $a0
+<instructions>
+    move    $a0 $s0
+    lw      $fp 12($sp)
+    lw      $s0 8($sp)
+    lw      $ra 4($sp)
+    addiu   $sp $sp 12
+    jr      $ra
+>>

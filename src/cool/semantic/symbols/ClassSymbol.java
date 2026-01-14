@@ -8,8 +8,18 @@ public class ClassSymbol extends Symbol implements Scope {
     private ClassSymbol parent;
     private final Map<String, Symbol> symbols = new LinkedHashMap<>();
 
+    private final List<ClassSymbol> children = new ArrayList<>();
+    private final List<MethodSymbol> methods = new ArrayList<>();
+    private final List<IdSymbol> attributes = new ArrayList<>();
+
     public Integer index;
     public Integer maxIndexInSubtree;
+
+    public LinkedHashMap<String, Integer> attributeOffsets = new LinkedHashMap<>(); // attribute name -> offset in the object prototype
+    public List<String> attributeDefinitionClass = new ArrayList<>();               // the last class in the hierarchy that defined the attribute
+
+    public LinkedHashMap<String, Integer> methodOffsets = new LinkedHashMap<>();    // method name -> offset in the dispatch table
+    public List<String> methodDefinitionClass = new ArrayList<>();                  // the last class in the hierarchy that defined the method
 
     public ClassSymbol(String name, ClassSymbol parent) {
         super(name);
@@ -118,6 +128,49 @@ public class ClassSymbol extends Symbol implements Scope {
         return null;
     }
 
+    public void extractSymbols() {
+        for (var sym : symbols.values()) {
+            if (sym instanceof ClassSymbol child) {
+                children.add(child);
+                continue;
+            }
+            if (sym instanceof MethodSymbol method) {
+                methods.add(method);
+                continue;
+            }
+            var attr = (IdSymbol) sym;
+            if (attr.name.equals("self")) {
+                continue; // skip 'self' attribute
+            }
+            attributes.add(attr);
+        }
+    }
+
+    public void addInheritedMethod(String methodName, String definingClassName) {
+        addInheritedSymbol(methodOffsets, methodDefinitionClass, methodName, definingClassName);
+    }
+
+    public void addInheritedAttribute(String attrName, String definingClassName) {
+        addInheritedSymbol(attributeOffsets, attributeDefinitionClass, attrName, definingClassName);
+    }
+
+    private void addInheritedSymbol(LinkedHashMap<String, Integer> symbolOffsets,
+                                   List<String> symbolDefinitionClass,
+                                   String symbolName,
+                                   String definingClassName) {
+        if (symbolOffsets.containsKey(symbolName)) {
+            // Update defining class for inherited symbol
+            var offset = symbolOffsets.get(symbolName);
+            symbolDefinitionClass.set(offset, definingClassName);
+            return;
+        }
+
+        // New inherited symbol
+        int offset = symbolOffsets.size();
+        symbolOffsets.put(symbolName, offset);
+        symbolDefinitionClass.add(definingClassName);
+    }
+
     public boolean isConcreteSelfType() {
         return this.name.equals("SELF_TYPE") && this.parent != null;
     }
@@ -142,5 +195,23 @@ public class ClassSymbol extends Symbol implements Scope {
 
     public void removeSymbol(String name) {
         symbols.remove(name);
+    }
+
+    public List<ClassSymbol> getChildren() { return children; }
+
+    public List<MethodSymbol> getMethods() { return methods; }
+
+    public List<IdSymbol> getAttributes() { return attributes; }
+
+    public String getDefiningClassName(String symbolName) {
+        if (attributeOffsets.containsKey(symbolName)) {
+            var offset = attributeOffsets.get(symbolName);
+            return attributeDefinitionClass.get(offset);
+        }
+        if (methodOffsets.containsKey(symbolName)) {
+            var offset = methodOffsets.get(symbolName);
+            return methodDefinitionClass.get(offset);
+        }
+        return null;
     }
 }

@@ -12,15 +12,13 @@ import java.util.*;
 public class AsmGenVisitor implements ASTVisitor<ST> {
     private final STGroupFile templates = new STGroupFile("cool/asmgen/templates.stg");
 
-    // Maps to store constants with their assigned label numbers
+    // Dictionaries to hold constants and their labels
     private final LinkedHashMap<String, Integer> stringConstants = new LinkedHashMap<>();
     private final LinkedHashMap<Integer, Integer> intConstants = new LinkedHashMap<>();
-    private Integer classCount;
 
     public AsmGenVisitor() {
         stringConstants.put("", 0); // Reserve label 0 for empty string
         intConstants.put(0, 0);     // Reserve label 0 for integer
-        classCount = SymbolTable.PROGRAM_TYPES.size() - 1; // Exclude SELF_TYPE
     }
 
     @Override
@@ -215,7 +213,10 @@ public class AsmGenVisitor implements ASTVisitor<ST> {
 
         while (!stack.isEmpty()) {
             var classSymbol = stack.pop();
+            var currentClassName = classSymbol.getName();
+
             if (visited.contains(classSymbol)) {
+                // Update max index in subtree after processing children (for case statements)
                 classSymbol.maxIndexInSubtree = classIndex - 1;
                 continue;
             }
@@ -223,21 +224,45 @@ public class AsmGenVisitor implements ASTVisitor<ST> {
             // Assign index and record name constants
             visited.add(classSymbol);
             classSymbol.index = classIndex++;
+            registerStringConstant(currentClassName);
 
-            var className = classSymbol.getName();
-            stringConstants.putIfAbsent(className, stringConstants.size());
-            intConstants.putIfAbsent(className.length(), intConstants.size());
+            // Extract children, methods, and attributes of the class from its symbol record
+            classSymbol.extractSymbols();
 
-            List<ClassSymbol> children = new ArrayList<>(classSymbol.getSymbols().values().stream()
-                    .filter(sym -> sym instanceof ClassSymbol)
-                    .map(sym -> (ClassSymbol) sym)
-                    .toList());
-            Collections.reverse(children);
+            // Update inherited attributes and methods for the current class
+            var children = classSymbol.getChildren();
 
-            stack.push(classSymbol); // Push parent back to stack to process after children
-            for (var child : children) {
-                stack.push(child);
-            }
+            // Add own methods as inherited methods
+            classSymbol.getMethods().forEach(method ->
+                    classSymbol.addInheritedMethod(method.getName(), currentClassName));
+
+            // Propagate all inherited methods to children
+            classSymbol.methodOffsets.keySet().forEach(methodName -> {
+                children.forEach(child ->
+                        child.addInheritedMethod(methodName, classSymbol.getDefiningClassName(methodName)));
+            });
+
+            // Add own attributes as inherited attributes
+            classSymbol.getAttributes().forEach(attribute ->
+                    classSymbol.addInheritedAttribute(attribute.getName(), currentClassName));
+
+            // Propagate all inherited attributes to children
+            classSymbol.attributeOffsets.keySet().forEach(attrName -> {
+                children.forEach(child ->
+                        child.addInheritedAttribute(attrName, classSymbol.getDefiningClassName(attrName)));
+            });
+
+            Collections.reverse(children);  // Reverse to maintain original order when pushing to stack
+            stack.push(classSymbol);        // Push parent back to stack to process after children
+            children.forEach(stack::push);
         }
+    }
+
+    private void registerStringConstant(String string) {
+        if (stringConstants.containsKey(string)) {
+            return;
+        }
+        stringConstants.put(string, stringConstants.size());
+        intConstants.putIfAbsent(string.length(), intConstants.size());
     }
 }
