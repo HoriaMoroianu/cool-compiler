@@ -2,7 +2,7 @@ spacedSequence(e) ::= "<e; separator=\"\n\n\">"
 sequence(e) ::= "<e; separator=\"\n\">"
 
 program(stringConstants, intConstants, classNameTab, classObjTab,
-        protObjects, dispTabs, objInits, methods) ::= <<
+        protObjects, dispTabs, methods) ::= <<
     .data
     .align  2
     .globl  class_nameTab
@@ -81,9 +81,76 @@ heap_start:
     .globl  Main_init
     .globl  Main.main
 
-<objInits>
-
-<methods>
+Object_init:
+    addiu   $sp $sp -12
+    sw      $fp 12($sp)
+    sw      $s0 8($sp)
+    sw      $ra 4($sp)
+    addiu   $fp $sp 4
+    move    $s0 $a0
+    move    $a0 $s0
+    lw      $fp 12($sp)
+    lw      $s0 8($sp)
+    lw      $ra 4($sp)
+    addiu   $sp $sp 12
+    jr      $ra
+IO_init:
+    addiu   $sp $sp -12
+    sw      $fp 12($sp)
+    sw      $s0 8($sp)
+    sw      $ra 4($sp)
+    addiu   $fp $sp 4
+    move    $s0 $a0
+    jal     Object_init
+    move    $a0 $s0
+    lw      $fp 12($sp)
+    lw      $s0 8($sp)
+    lw      $ra 4($sp)
+    addiu   $sp $sp 12
+    jr      $ra
+Int_init:
+    addiu   $sp $sp -12
+    sw      $fp 12($sp)
+    sw      $s0 8($sp)
+    sw      $ra 4($sp)
+    addiu   $fp $sp 4
+    move    $s0 $a0
+    jal     Object_init
+    move    $a0 $s0
+    lw      $fp 12($sp)
+    lw      $s0 8($sp)
+    lw      $ra 4($sp)
+    addiu   $sp $sp 12
+    jr      $ra
+String_init:
+    addiu   $sp $sp -12
+    sw      $fp 12($sp)
+    sw      $s0 8($sp)
+    sw      $ra 4($sp)
+    addiu   $fp $sp 4
+    move    $s0 $a0
+    jal     Object_init
+    move    $a0 $s0
+    lw      $fp 12($sp)
+    lw      $s0 8($sp)
+    lw      $ra 4($sp)
+    addiu   $sp $sp 12
+    jr      $ra
+Bool_init:
+    addiu   $sp $sp -12
+    sw      $fp 12($sp)
+    sw      $s0 8($sp)
+    sw      $ra 4($sp)
+    addiu   $fp $sp 4
+    move    $s0 $a0
+    jal     Object_init
+    move    $a0 $s0
+    lw      $fp 12($sp)
+    lw      $s0 8($sp)
+    lw      $ra 4($sp)
+    addiu   $sp $sp 12
+    jr      $ra
+<methods; separator="\n\n">
 >>
 
 stringConstant(label, size, strSizeLabel, str) ::= <<
@@ -134,19 +201,32 @@ methodEntry(className, methodName) ::= <<
     .word   <className>.<methodName>
 >>
 
-mathodDef(methodLabel, instructions) ::= <<
+methodDef(methodLabel, instr) ::= <<
 <methodLabel>:
     addiu   $sp $sp -12
     sw      $fp 12($sp)
     sw      $s0 8($sp)
     sw      $ra 4($sp)
     addiu   $fp $sp 4
-    move    $s0 $a0
-<instructions>
-    move    $a0 $s0
+    move    $s0 $a0 <if(instr)>
+<instr; separator="\n"><endif>
+
     lw      $fp 12($sp)
     lw      $s0 8($sp)
     lw      $ra 4($sp)
     addiu   $sp $sp 12
     jr      $ra
+>>
+
+callLabel(label) ::= <<
+    jal     <label>
+>>
+
+literal(label) ::= <<
+    la      $a0 <label>
+>>
+
+assign(initExpr, offset) ::= <<
+<initExpr>
+    sw      $a0 <offset>($s0)
 >>

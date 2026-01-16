@@ -12,6 +12,8 @@ import java.util.*;
 
 public class AsmGenVisitor implements ASTVisitor<ST> {
     private final STGroupFile templates = new STGroupFile("cool/asmgen/templates.stg");
+    private ST objInitsST;
+    private ST methodsST;
 
     // Dictionaries to hold constants and their labels
     private final LinkedHashMap<String, Integer> stringConstants = new LinkedHashMap<>();
@@ -23,19 +25,22 @@ public class AsmGenVisitor implements ASTVisitor<ST> {
 
     @Override
     public ST visit(ASTNode.IntLiteral intLiteral) {
-        registerIntConstant(Integer.parseInt(intLiteral.token.getText()));
-        return null;
+        var literal = Integer.parseInt(intLiteral.token.getText());
+        registerIntConstant(literal);
+        return templates.getInstanceOf("literal").add("label", "int_const" + intConstants.get(literal));
     }
 
     @Override
     public ST visit(ASTNode.BoolLiteral boolLiteral) {
-        return null;
+        var literal = boolLiteral.token.getText().equals("true") ? 1 : 0;
+        return templates.getInstanceOf("literal").add("label", "bool_const" + literal);
     }
 
     @Override
     public ST visit(ASTNode.StringLiteral stringLiteral) {
-        registerStringConstant(stringLiteral.token.getText());
-        return null;
+        var literal = stringLiteral.token.getText();
+        registerStringConstant(literal);
+        return templates.getInstanceOf("literal").add("label", "str_const" + stringConstants.get(literal));
     }
 
     @Override
@@ -65,6 +70,8 @@ public class AsmGenVisitor implements ASTVisitor<ST> {
 
     @Override
     public ST visit(ASTNode.Id id) {
+        // TODO: Implements a getOffset mechanism to load the value of the id
+        //  from class attributes or local variables
         return null;
     }
 
@@ -125,7 +132,17 @@ public class AsmGenVisitor implements ASTVisitor<ST> {
 
     @Override
     public ST visit(ASTNode.AttributeDef attributeDef) {
-        return null;
+        if (attributeDef.initExpr == null) {
+            return null;
+        }
+
+        var attrName = attributeDef.id.token.getText();
+        var classSymbol = (ClassSymbol)attributeDef.id.scope;
+        var offset = classSymbol.attributeOffsets.get(attrName);
+
+        return templates.getInstanceOf("assign")
+                .add("initExpr", attributeDef.initExpr.accept(this))
+                .add("offset", (offset + 3) * 4); // +3 for header, *4 for word size
     }
 
     @Override
@@ -135,11 +152,43 @@ public class AsmGenVisitor implements ASTVisitor<ST> {
 
     @Override
     public ST visit(ASTNode.MethodDef methodDef) {
-        return null;
+        var classSymbol = (ClassSymbol)methodDef.methodId.scope;
+
+        // TODO: Generate method body instructions
+        return templates.getInstanceOf("methodDef")
+                .add("methodLabel", classSymbol.getName() + "." + methodDef.methodId.token.getText())
+                .add("instr", methodDef.body.accept(this));
     }
 
     @Override
     public ST visit(ASTNode.ClassDef classDef) {
+        var className = classDef.classId.token.getText();
+        var classSymbol = SymbolTable.PROGRAM_TYPES.get(className);
+
+        // Generate code for init
+        var callParentInitST = templates.getInstanceOf("callLabel")
+                .add("label", classSymbol.getParent().getName() + "_init");
+
+        var initST = templates.getInstanceOf("methodDef")
+                .add("methodLabel", className + "_init")
+                .add("instr", callParentInitST);
+
+        classDef.features.stream().filter(f -> f instanceof ASTNode.AttributeDef)
+                .map(f -> (ASTNode.AttributeDef) f)
+                .map(attr -> attr.accept(this))
+                .filter(Objects::nonNull)
+                .forEach(instr -> initST.add("instr", instr));
+
+        initST.add("instr", "\tmove\t$a0 $s0"); // Return self
+        objInitsST.add("e", initST);
+
+        // Generate code for methods
+        classDef.features.stream().filter(f -> f instanceof ASTNode.MethodDef)
+                .map(f -> (ASTNode.MethodDef) f)
+                .map(method -> method.accept(this))
+                .filter(Objects::nonNull)
+                .forEach(methodST -> methodsST.add("e", methodST));
+
         return null;
     }
 
@@ -154,6 +203,12 @@ public class AsmGenVisitor implements ASTVisitor<ST> {
         annotateClassHierarchy();
         populateClassTables(progST);
 
+        objInitsST = templates.getInstanceOf("sequence");
+        methodsST = templates.getInstanceOf("sequence");
+        program.classes.forEach(classDef -> classDef.accept(this));
+
+        progST.add("methods", objInitsST);
+        progST.add("methods", methodsST);
         progST.add("intConstants", getIntConstantsST());
         progST.add("stringConstants", getStringConstantsST());
         return progST;
