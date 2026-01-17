@@ -9,6 +9,7 @@ public class MethodSymbol extends IdSymbol implements Scope {
     private final Scope parent;
     // Formal parameters of the method ?
     private final Map<String, Symbol> symbols = new LinkedHashMap<>();
+    private final Map<String, Integer> formalsOffsets = new LinkedHashMap<>(); // formal name -> offset in the stack frame
 
     public MethodSymbol(String name, Scope parent) {
         super(name);
@@ -22,6 +23,14 @@ public class MethodSymbol extends IdSymbol implements Scope {
 
     public Map<String, Symbol> getFormals() {
         return symbols;
+    }
+
+    public void populateFormalsOffsets() {
+        if (!formalsOffsets.isEmpty()) {
+            return;
+        }
+        symbols.values().forEach(formal ->
+                formalsOffsets.put(formal.getName(), formalsOffsets.size()));
     }
 
     @Override
@@ -53,6 +62,11 @@ public class MethodSymbol extends IdSymbol implements Scope {
     @Override
     public ClassSymbol getClosestClass() {
         return parent != null ? parent.getClosestClass() : null;
+    }
+
+    @Override
+    public Scope geIdMemoryScope(String idName) {
+        return symbols.containsKey(idName) ? this : parent.geIdMemoryScope(idName);
     }
 
     // Remove the '_' prefix that distinguishes method symbols from id symbols

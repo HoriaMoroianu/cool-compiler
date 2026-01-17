@@ -136,6 +136,7 @@ public class ClassSymbol extends Symbol implements Scope {
             }
             if (sym instanceof MethodSymbol method) {
                 methods.add(method);
+                method.populateFormalsOffsets();
                 continue;
             }
             var attr = (IdSymbol) sym;
@@ -178,6 +179,11 @@ public class ClassSymbol extends Symbol implements Scope {
     @Override
     public ClassSymbol getClosestClass() {
         return this;
+    }
+
+    @Override
+    public Scope geIdMemoryScope(String idName) {
+        return attributeOffsets.containsKey(idName) ? this : parent.geIdMemoryScope(idName);
     }
 
     @Override

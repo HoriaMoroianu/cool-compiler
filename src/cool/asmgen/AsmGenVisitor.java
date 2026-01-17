@@ -2,9 +2,11 @@ package cool.asmgen;
 
 import cool.ast.ASTNode;
 import cool.ast.ASTVisitor;
+import cool.compiler.Compiler;
 import cool.semantic.SymbolTable;
 import cool.semantic.symbols.ClassSymbol;
 import cool.semantic.symbols.IdSymbol;
+import cool.semantic.symbols.MethodSymbol;
 import org.stringtemplate.v4.ST;
 import org.stringtemplate.v4.STGroupFile;
 
@@ -12,8 +14,10 @@ import java.util.*;
 
 public class AsmGenVisitor implements ASTVisitor<ST> {
     private final STGroupFile templates = new STGroupFile("cool/asmgen/templates.stg");
-    private ST objInitsST;
-    private ST methodsST;
+    private final List<ST> objInitsST;
+    private final List<ST> methodsST;
+
+    private static int dispatchCounter = 0;
 
     // Dictionaries to hold constants and their labels
     private final LinkedHashMap<String, Integer> stringConstants = new LinkedHashMap<>();
@@ -21,6 +25,9 @@ public class AsmGenVisitor implements ASTVisitor<ST> {
 
     public AsmGenVisitor() {
         registerStringConstant(""); // Reserve label 0 for empty string
+        int classCount = SymbolTable.PROGRAM_TYPES.size() - 1; // Exclude SELF_TYPE
+        objInitsST = new ArrayList<>(classCount);
+        methodsST = new ArrayList<>(classCount);
     }
 
     @Override
@@ -72,7 +79,25 @@ public class AsmGenVisitor implements ASTVisitor<ST> {
     public ST visit(ASTNode.Id id) {
         // TODO: Implements a getOffset mechanism to load the value of the id
         //  from class attributes or local variables
-        return null;
+        if (id.token.getText().equals("self")) {
+            return new ST("    move    $a0 $s0"); // Load self into $a0 (INLINE TEMPLATE)
+        }
+
+        var idSymbol = (IdSymbol) id.scope.lookup(id.token.getText());
+
+        switch (id.scope.geIdMemoryScope(idSymbol.getName())) {
+            case ClassSymbol classSymbol -> {
+                var offset = classSymbol.attributeOffsets.get(idSymbol.getName());
+                return new ST("    lw      $a0 <offset>($s0)")
+                        .add("offset", (offset + 3) * 4); // +3 for header, *4 for word size (INLINE TEMPLATE)
+            }
+            case MethodSymbol methodSymbol -> {
+                return null; // TODO: Load from stack frame
+            }
+            default -> {
+                return null;
+            }
+        }
     }
 
     @Override
@@ -112,12 +137,61 @@ public class AsmGenVisitor implements ASTVisitor<ST> {
 
     @Override
     public ST visit(ASTNode.ExplicitCall explicitCall) {
-        return null;
+        // TODO: Cgen for formal arguments and put them on stack in reverse order
+        //  evaluate caller object
+        //  call dispatch table
+        var methodSymbol = (MethodSymbol) explicitCall.methodId.symbol;
+        var classSymbol = methodSymbol.getClosestClass();
+
+        var filename = Compiler.getFileName(explicitCall.methodId.ctx);
+        registerStringConstant(filename);
+
+        var dispatchTemplate = templates.getInstanceOf("dispatch")
+                .add("label", getNextDispatchLabel())
+                .add("lineNumber", explicitCall.methodId.token.getLine())
+                .add("filename", "str_const" + stringConstants.get(filename))
+                .add("methodOffset", classSymbol.methodOffsets.get(methodSymbol.getName()) * 4);
+
+        var reversedArgs = new ArrayList<>(explicitCall.args);
+        Collections.reverse(reversedArgs);
+
+        reversedArgs.forEach(actualArg -> {
+            var actualTemplate = templates.getInstanceOf("pushActual")
+                    .add("argInstr", actualArg.accept(this));
+            dispatchTemplate.add("prepare", actualTemplate);
+        });
+
+        // TODO: staticDispatch -> atType != null
+        return dispatchTemplate.add("prepare", explicitCall.caller.accept(this));
     }
 
     @Override
     public ST visit(ASTNode.ImplicitCall implicitCall) {
-        return null;
+        // TODO: Cgen for formal arguments and put them on stack in reverse order
+        //  evaluate caller object
+        //  call dispatch table
+        var methodSymbol = (MethodSymbol) implicitCall.methodId.symbol;
+        var classSymbol = methodSymbol.getClosestClass();
+
+        var filename = Compiler.getFileName(implicitCall.methodId.ctx);
+        registerStringConstant(filename);
+
+        var dispatchTemplate = templates.getInstanceOf("dispatch")
+                .add("label", getNextDispatchLabel())
+                .add("lineNumber", implicitCall.methodId.token.getLine())
+                .add("filename", "str_const" + stringConstants.get(filename))
+                .add("methodOffset", classSymbol.methodOffsets.get(methodSymbol.getName()) * 4);
+
+        var reversedArgs = new ArrayList<>(implicitCall.args);
+        Collections.reverse(reversedArgs);
+
+        reversedArgs.forEach(actualArg -> {
+            var actualTemplate = templates.getInstanceOf("pushActual")
+                    .add("argInstr", actualArg.accept(this));
+            dispatchTemplate.add("prepare", actualTemplate);
+        });
+
+        return dispatchTemplate.add("prepare", "    move    $a0 $s0"); // Load self into $a0 (INLINE TEMPLATE)
     }
 
     @Override
@@ -153,11 +227,10 @@ public class AsmGenVisitor implements ASTVisitor<ST> {
     @Override
     public ST visit(ASTNode.MethodDef methodDef) {
         var classSymbol = (ClassSymbol)methodDef.methodId.scope;
-
-        // TODO: Generate method body instructions
         return templates.getInstanceOf("methodDef")
                 .add("methodLabel", classSymbol.getName() + "." + methodDef.methodId.token.getText())
-                .add("instr", methodDef.body.accept(this));
+                .add("instr", methodDef.body.accept(this))
+                .add("popWords", methodDef.formals.size() * 4); // Pop formals from stack
     }
 
     @Override
@@ -179,22 +252,23 @@ public class AsmGenVisitor implements ASTVisitor<ST> {
                 .filter(Objects::nonNull)
                 .forEach(instr -> initST.add("instr", instr));
 
-        initST.add("instr", "\tmove\t$a0 $s0"); // Return self
-        objInitsST.add("e", initST);
+        initST.add("instr", "    move    $a0 $s0"); // Return self (INLINE TEMPLATE)
+        objInitsST.add(initST);
 
         // Generate code for methods
         classDef.features.stream().filter(f -> f instanceof ASTNode.MethodDef)
                 .map(f -> (ASTNode.MethodDef) f)
                 .map(method -> method.accept(this))
                 .filter(Objects::nonNull)
-                .forEach(methodST -> methodsST.add("e", methodST));
+                .forEach(methodsST::add);
 
         return null;
     }
 
     @Override
     public ST visit(ASTNode.Block block) {
-        return null;
+        return templates.getInstanceOf("sequence")
+                .add("e", block.exprs.stream().map(expr -> expr.accept(this)).toList());
     }
 
     @Override
@@ -203,12 +277,9 @@ public class AsmGenVisitor implements ASTVisitor<ST> {
         annotateClassHierarchy();
         populateClassTables(progST);
 
-        objInitsST = templates.getInstanceOf("sequence");
-        methodsST = templates.getInstanceOf("sequence");
         program.classes.forEach(classDef -> classDef.accept(this));
-
-        progST.add("methods", objInitsST);
-        progST.add("methods", methodsST);
+        progST.add("methods", templates.getInstanceOf("sequence").add("e", objInitsST));
+        progST.add("methods", templates.getInstanceOf("sequence").add("e", methodsST));
         progST.add("intConstants", getIntConstantsST());
         progST.add("stringConstants", getStringConstantsST());
         return progST;
@@ -377,5 +448,9 @@ public class AsmGenVisitor implements ASTVisitor<ST> {
 
     private void registerIntConstant(int value) {
         intConstants.putIfAbsent(value, intConstants.size());
+    }
+
+    private int getNextDispatchLabel() {
+        return dispatchCounter++;
     }
 }

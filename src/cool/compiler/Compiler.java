@@ -19,6 +19,14 @@ public class Compiler {
     // Annotates class nodes with the names of files where they are defined.
     public static ParseTreeProperty<String> fileNames = new ParseTreeProperty<>();
 
+    public static String getFileName(ParserRuleContext ctx) {
+        while (! (ctx.getParent() instanceof CoolParser.ProgramContext))
+            ctx = ctx.getParent();
+
+        String[] pathParts = fileNames.get(ctx).split("/");
+        return pathParts[pathParts.length - 1];
+    }
+
     public static void main(String[] args) throws IOException {
         if (args.length == 0) {
             System.err.println("No file(s) given");

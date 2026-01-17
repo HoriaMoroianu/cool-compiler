@@ -46,6 +46,17 @@ public class DefaultScope implements Scope {
     }
 
     @Override
+    public Scope geIdMemoryScope(String idName) {
+        if (symbols.containsKey(idName)) {
+            return this;
+        }
+        if (parent != null) {
+            return parent.geIdMemoryScope(idName);
+        }
+        return null;
+    }
+
+    @Override
     public String toString() {
         return symbols.values().toString();
     }

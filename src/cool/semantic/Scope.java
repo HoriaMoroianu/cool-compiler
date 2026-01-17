@@ -25,4 +25,6 @@ public interface Scope {
      * @return the closest class scope (the class that contains this scope), or {@code null} if this scope is not inside a class
      */
     public ClassSymbol getClosestClass();
+
+    public Scope geIdMemoryScope(String idName);
 }
