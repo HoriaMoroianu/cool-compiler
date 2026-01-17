@@ -3,6 +3,7 @@ package cool.asmgen;
 import cool.ast.ASTNode;
 import cool.ast.ASTVisitor;
 import cool.compiler.Compiler;
+import cool.semantic.DefaultScope;
 import cool.semantic.SymbolTable;
 import cool.semantic.symbols.ClassSymbol;
 import cool.semantic.symbols.IdSymbol;
@@ -92,7 +93,12 @@ public class AsmGenVisitor implements ASTVisitor<ST> {
                         .add("offset", (offset + 3) * 4); // +3 for header, *4 for word size (INLINE TEMPLATE)
             }
             case MethodSymbol methodSymbol -> {
-                return null; // TODO: Load from stack frame
+                var offset = methodSymbol.formalsOffsets.get(idSymbol.getName());
+                return new ST("    lw      $a0 <offset>($fp)")
+                        .add("offset", (offset + 3) * 4); // +3 for ra fp and saved s0, *4 for word size (INLINE TEMPLATE)
+            }
+            case DefaultScope defaultScope -> {
+                return null; // TODO: Load from let bindings or case bindings
             }
             default -> {
                 return null;
@@ -112,7 +118,29 @@ public class AsmGenVisitor implements ASTVisitor<ST> {
 
     @Override
     public ST visit(ASTNode.Assign assign) {
-        return null;
+        var idSymbol = (IdSymbol) assign.id.scope.lookup(assign.id.token.getText());
+        switch (assign.id.scope.geIdMemoryScope(idSymbol.getName())) {
+            case ClassSymbol classSymbol -> {
+                var offset = classSymbol.attributeOffsets.get(idSymbol.getName());
+                return templates.getInstanceOf("assignAtOffset")
+                        .add("initExpr", assign.expr.accept(this))
+                        .add("offset", (offset + 3) * 4) // +3 for header, *4 for word size
+                        .add("reg", "$s0"); // heap
+            }
+            case MethodSymbol methodSymbol -> {
+                var offset = methodSymbol.formalsOffsets.get(idSymbol.getName());
+                return templates.getInstanceOf("assignAtOffset")
+                        .add("initExpr", assign.expr.accept(this))
+                        .add("offset", (offset + 3) * 4) // +3 for ra fp and saved s0, *4 for word size
+                        .add("reg", "$fp"); // stack frame
+            }
+            case DefaultScope defaultScope -> {
+                return null; // TODO: Load from let bindings or case bindings
+            }
+            default -> {
+                return null;
+            }
+        }
     }
 
     @Override
@@ -214,9 +242,10 @@ public class AsmGenVisitor implements ASTVisitor<ST> {
         var classSymbol = (ClassSymbol)attributeDef.id.scope;
         var offset = classSymbol.attributeOffsets.get(attrName);
 
-        return templates.getInstanceOf("assign")
+        return templates.getInstanceOf("assignAtOffset")
                 .add("initExpr", attributeDef.initExpr.accept(this))
-                .add("offset", (offset + 3) * 4); // +3 for header, *4 for word size
+                .add("offset", (offset + 3) * 4) // +3 for header, *4 for word size
+                .add("reg", "$s0"); // heap
     }
 
     @Override
@@ -230,7 +259,7 @@ public class AsmGenVisitor implements ASTVisitor<ST> {
         return templates.getInstanceOf("methodDef")
                 .add("methodLabel", classSymbol.getName() + "." + methodDef.methodId.token.getText())
                 .add("instr", methodDef.body.accept(this))
-                .add("popWords", methodDef.formals.size() * 4); // Pop formals from stack
+                .add("popWords", methodDef.formals.isEmpty() ? null : methodDef.formals.size() * 4); // Pop formals from stack
     }
 
     @Override
@@ -316,6 +345,9 @@ public class AsmGenVisitor implements ASTVisitor<ST> {
             // Prototype objects
             protObjects.add("e", getProtTemplate(className));
         }
+        progST.add("intTag", SymbolTable.INT.index);
+        progST.add("stringTag", SymbolTable.STRING.index);
+        progST.add("boolTag", SymbolTable.BOOL.index);
         progST.add("classNameTab", classNames);
         progST.add("classObjTab", classObjects);
         progST.add("protObjects", protObjects);
@@ -365,6 +397,7 @@ public class AsmGenVisitor implements ASTVisitor<ST> {
             int sizeInWords = 5 + string.length() / 4; // Round up to nearest word
 
             template.add("label", entry.getValue());
+            template.add("stringTag", SymbolTable.STRING.index);
             template.add("str", string);
             template.add("strSizeLabel", intConstants.get(string.length()));
             template.add("size", sizeInWords);
@@ -378,6 +411,7 @@ public class AsmGenVisitor implements ASTVisitor<ST> {
         for (var entry : intConstants.entrySet()) {
             ST template = templates.getInstanceOf("intConstant");
             template.add("label", entry.getValue());
+            template.add("intTag", SymbolTable.INT.index);
             template.add("value", entry.getKey());
             ints.add("e", template);
         }

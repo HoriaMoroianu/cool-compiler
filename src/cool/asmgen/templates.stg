@@ -2,7 +2,8 @@ spacedSequence(e) ::= "<e; separator=\"\n\n\">"
 sequence(e) ::= "<e; separator=\"\n\">"
 
 program(stringConstants, intConstants, classNameTab, classObjTab,
-        protObjects, dispTabs, methods) ::= <<
+        protObjects, dispTabs, methods,
+        intTag, stringTag, boolTag) ::= <<
     .data
     .align  2
     .globl  class_nameTab
@@ -15,23 +16,23 @@ program(stringConstants, intConstants, classNameTab, classObjTab,
     .globl  _string_tag
     .globl  _bool_tag
 _int_tag:
-    .word   2
+    .word   <intTag>
 _string_tag:
-    .word   3
+    .word   <stringTag>
 _bool_tag:
-    .word   4
+    .word   <boolTag>
 
 <stringConstants>
 
 <intConstants>
 
 bool_const0:
-    .word   4
+    .word   <boolTag>
     .word   4
     .word   Bool_dispTab
     .word   0
 bool_const1:
-    .word   4
+    .word   <boolTag>
     .word   4
     .word   Bool_dispTab
     .word   1
@@ -51,19 +52,19 @@ IO_protObj:
     .word   3
     .word   IO_dispTab
 Int_protObj:
-    .word   2
+    .word   <intTag>
     .word   4
     .word   Int_dispTab
     .word   0
 String_protObj:
-    .word   3
+    .word   <stringTag>
     .word   5
     .word   String_dispTab
     .word   int_const0
     .asciiz ""
     .align  2
 Bool_protObj:
-    .word   4
+    .word   <boolTag>
     .word   4
     .word   Bool_dispTab
     .word   0
@@ -153,9 +154,9 @@ Bool_init:
 <methods; separator="\n\n">
 >>
 
-stringConstant(label, size, strSizeLabel, str) ::= <<
+stringConstant(label, stringTag, size, strSizeLabel, str) ::= <<
 str_const<label>:
-    .word   3
+    .word   <stringTag>
     .word   <size>
     .word   String_dispTab
     .word   int_const<strSizeLabel>
@@ -163,9 +164,9 @@ str_const<label>:
     .align  2
 >>
 
-intConstant(label, value) ::= <<
+intConstant(label, intTag, value) ::= <<
 int_const<label>:
-    .word   2
+    .word   <intTag>
     .word   4
     .word   Int_dispTab
     .word   <value>
@@ -228,9 +229,9 @@ literal(label) ::= <<
     la      $a0 <label>
 >>
 
-assign(initExpr, offset) ::= <<
+assignAtOffset(initExpr, offset, reg) ::= <<
 <initExpr>
-    sw      $a0 <offset>($s0)
+    sw      $a0 <offset>(<reg>)
 >>
 
 dispatch(prepare, label, filename, lineNumber, methodOffset) ::= <<

@@ -9,7 +9,7 @@ public class MethodSymbol extends IdSymbol implements Scope {
     private final Scope parent;
     // Formal parameters of the method ?
     private final Map<String, Symbol> symbols = new LinkedHashMap<>();
-    private final Map<String, Integer> formalsOffsets = new LinkedHashMap<>(); // formal name -> offset in the stack frame
+    public final Map<String, Integer> formalsOffsets = new LinkedHashMap<>(); // formal name -> offset in the stack frame
 
     public MethodSymbol(String name, Scope parent) {
         super(name);
