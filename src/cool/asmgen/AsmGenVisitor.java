@@ -27,7 +27,7 @@ public class AsmGenVisitor implements ASTVisitor<ST> {
 
     // For local variable offsets and stack sizes
     private final Map<String, List<Integer>> localsOffsets = new HashMap<>(); // id -> list of offsets per scope level
-    private int stackPushes = 0;                                         // number of pushes in current stack frame
+    private int stackPushes = 1;                                         // number of pushes in current stack frame
 
     public AsmGenVisitor() {
         registerStringConstant(""); // Reserve label 0 for empty string
@@ -112,8 +112,6 @@ public class AsmGenVisitor implements ASTVisitor<ST> {
 
     @Override
     public ST visit(ASTNode.Id id) {
-        // TODO: Implements a getOffset mechanism to load the value of the id
-        //  from class attributes or local variables
         if (id.token.getText().equals("self")) {
             return new ST("    move    $a0 $s0"); // Load self into $a0 (INLINE TEMPLATE)
         }
@@ -133,7 +131,7 @@ public class AsmGenVisitor implements ASTVisitor<ST> {
             }
             case DefaultScope defaultScope -> {
                 var offsetList = localsOffsets.get(idSymbol.getName());
-                var offset = (offsetList.getLast() + 1) * -4; // relative to $fp
+                var offset = offsetList.getLast() * -4; // relative to $fp
                 return new ST("    lw      $a0 <offset>($fp)")
                         .add("offset", offset); // (INLINE TEMPLATE)
             }
@@ -177,7 +175,7 @@ public class AsmGenVisitor implements ASTVisitor<ST> {
             }
             case DefaultScope defaultScope -> {
                 var offsetList = localsOffsets.get(idSymbol.getName());
-                var offset = (offsetList.getLast() + 1) * -4; // relative to $fp
+                var offset = offsetList.getLast() * -4; // relative to $fp
                 return templates.getInstanceOf("assignAtOffset")
                         .add("initExpr", assign.expr.accept(this))
                         .add("offset", offset) // relative to $fp
@@ -208,17 +206,60 @@ public class AsmGenVisitor implements ASTVisitor<ST> {
 
     @Override
     public ST visit(ASTNode.BranchCase branchCase) {
-        return null;
+        var typeName = branchCase.type.token.getText();
+        var classSymbol = SymbolTable.PROGRAM_TYPES.get(typeName);
+
+        return templates.getInstanceOf("caseBranch")
+                .add("classTag1", classSymbol.index)
+                .add("classTag2", classSymbol.maxIndexInSubtree)
+                .add("label", getNextCondLabel())
+                .add("body", branchCase.body.accept(this));
     }
 
     @Override
     public ST visit(ASTNode.Case casee) {
-        return null;
+        var caseLabel = getNextCondLabel();
+        var filename = Compiler.getFileName(casee.ctx);
+        registerStringConstant(filename);
+
+        var caseST = templates.getInstanceOf("case")
+                .add("caseLabel", caseLabel)
+                .add("cond", casee.expr.accept(this))
+                .add("filename", "str_const" + stringConstants.get(filename))
+                .add("lineNumber", casee.ctx.getStart().getLine());
+
+        caseST.add("offset", stackPushes * -4); // relative to $fp
+        stackPushes++; // for case expr value on stack
+
+        var sortedBranches = new ArrayList<>(casee.branchCases);
+        sortedBranches.sort(
+                Comparator.comparing((ASTNode.BranchCase branch) -> {
+                    var typeName = branch.type.token.getText();
+                    var classSymbol = SymbolTable.PROGRAM_TYPES.get(typeName);
+                    return classSymbol.index;
+                }).reversed()
+        );
+
+        for (var branch : sortedBranches) {
+            var localName = branch.id.token.getText();
+
+            localsOffsets.putIfAbsent(localName, new ArrayList<>());
+            var offsetsList = localsOffsets.get(localName);
+            offsetsList.add(stackPushes - 1);
+
+            caseST.add("branches", branch.accept(this).add("caseLabel", caseLabel));
+        }
+
+        stackPushes--;
+        casee.branchCases.stream().map(branch -> branch.id.token.getText())
+                .map(localsOffsets::get)
+                .forEach(List::removeLast);
+        return caseST;
     }
 
     @Override
     public ST visit(ASTNode.ExplicitCall explicitCall) {
-        // TODO: Cgen for formal arguments and put them on stack in reverse order
+        // Cgen for formal arguments and put them on stack in reverse order
         //  evaluate caller object
         //  call dispatch table
         var methodSymbol = (MethodSymbol) explicitCall.methodId.symbol;
@@ -251,7 +292,7 @@ public class AsmGenVisitor implements ASTVisitor<ST> {
 
     @Override
     public ST visit(ASTNode.ImplicitCall implicitCall) {
-        // TODO: Cgen for formal arguments and put them on stack in reverse order
+        // Cgen for formal arguments and put them on stack in reverse order
         //  evaluate caller object
         //  call dispatch table
         var methodSymbol = (MethodSymbol) implicitCall.methodId.symbol;
@@ -280,7 +321,7 @@ public class AsmGenVisitor implements ASTVisitor<ST> {
 
     @Override
     public ST visit(ASTNode.LocalLetDef localLetDef) {
-        var offset = (stackPushes + 1) * -4; // relative to $fp
+        var offset = (stackPushes - 1) * -4; // relative to $fp
         var localST = templates.getInstanceOf("localPush")
                 .add("offset", offset);
 
@@ -312,8 +353,8 @@ public class AsmGenVisitor implements ASTVisitor<ST> {
             var offsetsList = localsOffsets.get(localName);
             offsetsList.add(stackPushes);
 
-            letST.add("locals", local.accept(this));
             stackPushes++; // each local takes one word
+            letST.add("locals", local.accept(this));
         }
 
         letST.add("body", let.body.accept(this));

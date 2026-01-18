@@ -379,3 +379,28 @@ while<label>:
 endwhile<label>:
     move    $a0 $zero
 >>
+
+case(caseLabel, filename, lineNumber, offset, branches, cond) ::= <<
+    addiu   $sp $sp -4    # allocate locals
+<cond>
+    bnez    $a0 case<caseLabel>
+    la      $a0 <filename>
+    li      $t1 <lineNumber>
+    jal     _case_abort2
+case<caseLabel>:
+    sw      $a0 <offset>($fp)
+    lw      $t1 0($a0)      # class tag
+<branches; separator="\n">
+    lw      $a0 <offset>($fp)
+    jal     _case_abort
+endcase<caseLabel>:
+    addiu   $sp $sp 4    # locals free
+>>
+
+caseBranch(classTag1, classTag2, label, body, caseLabel) ::= <<
+    blt     $t1 <classTag1> casebranch<label>
+    bgt     $t1 <classTag2> casebranch<label>
+<body>
+    b       endcase<caseLabel>
+casebranch<label>:
+>>
