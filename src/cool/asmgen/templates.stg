@@ -307,3 +307,75 @@ isVoid(label, e) ::= <<
     la      $a0 bool_const0
 isvoid<label>:
 >>
+
+not(label, e) ::= <<
+<e>
+    lw      $t1 12($a0)     # bool slot
+    la      $a0 bool_const1
+    beqz    $t1 not<label>
+    la      $a0 bool_const0
+not<label>:
+>>
+
+arithmetic(op, e1, e2) ::= <<
+<e1>
+    sw      $a0 0($sp)
+    addiu   $sp $sp -4
+<e2>
+    jal     Object.copy
+    lw      $t1 4($sp)
+    addiu   $sp $sp 4
+    lw      $t1 12($t1)     # int slot
+    lw      $t2 12($a0)     # int slot
+    <op>     $t1 $t1 $t2
+    sw      $t1 12($a0)     # int slot
+>>
+
+negate(e) ::= <<
+<e>
+    jal     Object.copy
+    lw      $t1 12($a0)     # int slot
+    neg     $t1 $t1
+    sw      $t1 12($a0)     # int slot
+>>
+
+equality(label, e1, e2) ::= <<
+<e1>
+    sw      $a0 0($sp)
+    addiu   $sp $sp -4
+<e2>
+    lw      $t1 4($sp)
+    addiu   $sp $sp 4
+    move    $t2 $a0
+    la      $a0 bool_const1
+    beq     $t1 $t2 eq<label>
+    la      $a1 bool_const0
+    jal     equality_test
+eq<label>:
+>>
+
+relational(op, label, e1, e2) ::= <<
+<e1>
+    sw      $a0 0($sp)
+    addiu   $sp $sp -4
+<e2>
+    lw      $t1 4($sp)
+    addiu   $sp $sp 4
+    lw      $t1 12($t1)     # int slot
+    lw      $t2 12($a0)     # int slot
+    la      $a0 bool_const1
+    <op>     $t1 $t2 compare<label>
+    la      $a0 bool_const0
+compare<label>:
+>>
+
+while(label, cond, body) ::= <<
+while<label>:
+<cond>
+    lw      $t1 12($a0)     # bool slot
+    beqz    $t1 endwhile<label>
+<body>
+    b       while<label>
+endwhile<label>:
+    move    $a0 $zero
+>>

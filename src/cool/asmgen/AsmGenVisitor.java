@@ -58,12 +58,14 @@ public class AsmGenVisitor implements ASTVisitor<ST> {
 
     @Override
     public ST visit(ASTNode.UnaryMinus unaryMinus) {
-        return null;
+        return templates.getInstanceOf("negate").add("e", unaryMinus.expr.accept(this));
     }
 
     @Override
     public ST visit(ASTNode.Not not) {
-        return null;
+        return templates.getInstanceOf("not")
+                .add("label", getNextCondLabel())
+                .add("e", not.expr.accept(this));
     }
 
     @Override
@@ -75,12 +77,37 @@ public class AsmGenVisitor implements ASTVisitor<ST> {
 
     @Override
     public ST visit(ASTNode.Arithmetic arithmetic) {
-        return null;
+        var op = switch (arithmetic.token.getText()) {
+            case "+" -> "add";
+            case "-" -> "sub";
+            case "*" -> "mul";
+            case "/" -> "div";
+            default -> null;
+        };
+        return templates.getInstanceOf("arithmetic")
+                .add("op", op)
+                .add("e1", arithmetic.left.accept(this))
+                .add("e2", arithmetic.right.accept(this));
     }
 
     @Override
     public ST visit(ASTNode.Relational relational) {
-        return null;
+        if (relational.token.getText().equals("=")) {
+            return templates.getInstanceOf("equality")
+                    .add("label", getNextCondLabel())
+                    .add("e1", relational.left.accept(this))
+                    .add("e2", relational.right.accept(this));
+        }
+        var op = switch (relational.token.getText()) {
+            case "<"  -> "blt";
+            case "<=" -> "ble";
+            default   -> null;
+        };
+        return templates.getInstanceOf("relational")
+                .add("op", op)
+                .add("label", getNextCondLabel())
+                .add("e1", relational.left.accept(this))
+                .add("e2", relational.right.accept(this));
     }
 
     @Override
@@ -173,7 +200,10 @@ public class AsmGenVisitor implements ASTVisitor<ST> {
 
     @Override
     public ST visit(ASTNode.While whilee) {
-        return null;
+        return templates.getInstanceOf("while")
+                .add("label", getNextCondLabel())
+                .add("cond", whilee.cond.accept(this))
+                .add("body", whilee.body.accept(this));
     }
 
     @Override
