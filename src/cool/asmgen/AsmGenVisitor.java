@@ -18,11 +18,16 @@ public class AsmGenVisitor implements ASTVisitor<ST> {
     private final List<ST> objInitsST;
     private final List<ST> methodsST;
 
-    private static int dispatchCounter = 0;
+    private static int dispatchLabelCounter = 0;
+    private static int condLabelCounter = 0;
 
     // Dictionaries to hold constants and their labels
     private final LinkedHashMap<String, Integer> stringConstants = new LinkedHashMap<>();
     private final LinkedHashMap<Integer, Integer> intConstants = new LinkedHashMap<>();
+
+    // For local variable offsets and stack sizes
+    private final Map<String, List<Integer>> localsOffsets = new HashMap<>(); // id -> list of offsets per scope level
+    private int stackPushes = 0;                                         // number of pushes in current stack frame
 
     public AsmGenVisitor() {
         registerStringConstant(""); // Reserve label 0 for empty string
@@ -63,7 +68,9 @@ public class AsmGenVisitor implements ASTVisitor<ST> {
 
     @Override
     public ST visit(ASTNode.IsVoid isVoid) {
-        return null;
+        return templates.getInstanceOf("isVoid")
+                .add("label", getNextCondLabel())
+                .add("e", isVoid.expr.accept(this));
     }
 
     @Override
@@ -98,7 +105,10 @@ public class AsmGenVisitor implements ASTVisitor<ST> {
                         .add("offset", (offset + 3) * 4); // +3 for ra fp and saved s0, *4 for word size (INLINE TEMPLATE)
             }
             case DefaultScope defaultScope -> {
-                return null; // TODO: Load from let bindings or case bindings
+                var offsetList = localsOffsets.get(idSymbol.getName());
+                var offset = (offsetList.getLast() + 1) * -4; // relative to $fp
+                return new ST("    lw      $a0 <offset>($fp)")
+                        .add("offset", offset); // (INLINE TEMPLATE)
             }
             default -> {
                 return null;
@@ -113,7 +123,11 @@ public class AsmGenVisitor implements ASTVisitor<ST> {
 
     @Override
     public ST visit(ASTNode.New neww) {
-        return null;
+        var typeName = neww.type.token.getText();
+        if (typeName.equals("SELF_TYPE")) {
+            return templates.getInstanceOf("newSelfType");
+        }
+        return templates.getInstanceOf("explicitNew").add("className", typeName);
     }
 
     @Override
@@ -135,7 +149,12 @@ public class AsmGenVisitor implements ASTVisitor<ST> {
                         .add("reg", "$fp"); // stack frame
             }
             case DefaultScope defaultScope -> {
-                return null; // TODO: Load from let bindings or case bindings
+                var offsetList = localsOffsets.get(idSymbol.getName());
+                var offset = (offsetList.getLast() + 1) * -4; // relative to $fp
+                return templates.getInstanceOf("assignAtOffset")
+                        .add("initExpr", assign.expr.accept(this))
+                        .add("offset", offset) // relative to $fp
+                        .add("reg", "$fp"); // stack frame
             }
             default -> {
                 return null;
@@ -145,7 +164,11 @@ public class AsmGenVisitor implements ASTVisitor<ST> {
 
     @Override
     public ST visit(ASTNode.If iff) {
-        return null;
+        return templates.getInstanceOf("if")
+                .add("label", getNextCondLabel())
+                .add("cond", iff.cond.accept(this))
+                .add("th", iff.thenBranch.accept(this))
+                .add("el", iff.elseBranch.accept(this));
     }
 
     @Override
@@ -189,7 +212,10 @@ public class AsmGenVisitor implements ASTVisitor<ST> {
             dispatchTemplate.add("prepare", actualTemplate);
         });
 
-        // TODO: staticDispatch -> atType != null
+        if (explicitCall.atType != null) {
+            dispatchTemplate.add("staticClass", explicitCall.atType.token.getText());
+        }
+
         return dispatchTemplate.add("prepare", explicitCall.caller.accept(this));
     }
 
@@ -224,12 +250,49 @@ public class AsmGenVisitor implements ASTVisitor<ST> {
 
     @Override
     public ST visit(ASTNode.LocalLetDef localLetDef) {
-        return null;
+        var offset = (stackPushes + 1) * -4; // relative to $fp
+        var localST = templates.getInstanceOf("localPush")
+                .add("offset", offset);
+
+        if (localLetDef.initExpr != null) {
+            return localST.add("initExpr", localLetDef.initExpr.accept(this));
+        } else {
+            return localST.add("initExpr", choseDefaultInit(localLetDef.type.token.getText()));
+        }
+    }
+
+    private ST choseDefaultInit(String typeName) {
+        // (INLINE TEMPLATE)
+        return switch (typeName) {
+            case "Int"      -> new ST("    la      $a0 int_const0");
+            case "String"   -> new ST("    la      $a0 str_const0");
+            case "Bool"     -> new ST("    la      $a0 bool_const0");
+            default         -> new ST("    li      $a0 0");
+        };
     }
 
     @Override
     public ST visit(ASTNode.Let let) {
-        return null;
+        var letST = templates.getInstanceOf("let").add("localsSize", let.locals.size() * 4);
+
+        for (var local : let.locals) {
+            var localName = local.id.token.getText();
+
+            localsOffsets.putIfAbsent(localName, new ArrayList<>());
+            var offsetsList = localsOffsets.get(localName);
+            offsetsList.add(stackPushes);
+
+            letST.add("locals", local.accept(this));
+            stackPushes++; // each local takes one word
+        }
+
+        letST.add("body", let.body.accept(this));
+
+        stackPushes -= let.locals.size();
+        let.locals.stream().map(local -> local.id.token.getText())
+                .map(localsOffsets::get)
+                .forEach(List::removeLast);
+        return letST;
     }
 
     @Override
@@ -485,6 +548,10 @@ public class AsmGenVisitor implements ASTVisitor<ST> {
     }
 
     private int getNextDispatchLabel() {
-        return dispatchCounter++;
+        return dispatchLabelCounter++;
+    }
+
+    private int getNextCondLabel() {
+        return condLabelCounter++;
     }
 }

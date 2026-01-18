@@ -234,14 +234,16 @@ assignAtOffset(initExpr, offset, reg) ::= <<
     sw      $a0 <offset>(<reg>)
 >>
 
-dispatch(prepare, label, filename, lineNumber, methodOffset) ::= <<
+dispatch(prepare, label, filename, lineNumber, methodOffset, staticClass) ::= <<
 <prepare; separator="\n">
     bnez    $a0 dispatch<label>
     la      $a0 <filename>
     li      $t1 <lineNumber>
     jal     _dispatch_abort
-dispatch<label>:
-    lw      $t1 8($a0)   # dispatch table
+dispatch<label>:<if(staticClass)>
+    la      $t1 <staticClass>_dispTab<else>
+    lw      $t1 8($a0)   # dispatch table<endif>
+
     lw      $t1 <methodOffset>($t1)   # method offset
     jalr    $t1
 >>
@@ -250,4 +252,58 @@ pushActual(argInstr) ::= <<
 <argInstr>
     sw      $a0 0($sp)
     addiu   $sp $sp -4
+>>
+
+let(localsSize, locals, body) ::= <<
+    addiu   $sp $sp -<localsSize>   # allocate locals
+<locals; separator="\n">
+<body>
+    addiu   $sp $sp <localsSize>    # free locals
+>>
+
+localPush(offset, initExpr) ::= <<
+<initExpr>
+    sw      $a0 <offset>($fp)
+>>
+
+explicitNew(className) ::= <<
+    la      $a0 <className>_protObj
+    jal     Object.copy
+    jal     <className>_init
+>>
+
+newSelfType() ::= <<
+    la      $t1 class_objTab
+    lw      $t2 0($s0)          # class tag
+    sll     $t2 $t2 3           # *8
+    addu    $t1 $t1 $t2         # class_objTab + 8 * tag
+    sw      $t1 0($sp)
+    addiu   $sp $sp -4
+    lw      $a0 0($t1)          # _protObj
+    jal     Object.copy
+    lw      $t1 4($sp)
+    addiu   $sp $sp 4
+    lw      $t1 4($t1)          # _init
+    jalr    $t1
+>>
+
+
+if(cond, th, el, label) ::= <<
+<cond>
+    lw      $t1 12($a0)     # bool slot
+    beqz    $t1 else<label>
+<th>
+    b       endif<label>
+else<label>:
+<el>
+endif<label>:
+>>
+
+isVoid(label, e) ::= <<
+<e>
+    move    $t1 $a0
+    la      $a0 bool_const1
+    beqz    $t1 isvoid<label>
+    la      $a0 bool_const0
+isvoid<label>:
 >>
