@@ -113,32 +113,36 @@ public class AsmGenVisitor implements ASTVisitor<ST> {
     @Override
     public ST visit(ASTNode.Id id) {
         if (id.token.getText().equals("self")) {
-            return new ST("    move    $a0 $s0"); // Load self into $a0 (INLINE TEMPLATE)
+            return templates.getInstanceOf("loadSelf");
         }
 
         var idSymbol = (IdSymbol) id.scope.lookup(id.token.getText());
+        var idName = idSymbol.getName();
 
-        switch (id.scope.geIdMemoryScope(idSymbol.getName())) {
+        var idDefinitionScope = id.scope.geIdMemoryScope(idName);
+        int offset;
+        String baseReg;
+
+        switch (idDefinitionScope) {
             case ClassSymbol classSymbol -> {
-                var offset = classSymbol.attributeOffsets.get(idSymbol.getName());
-                return new ST("    lw      $a0 <offset>($s0)")
-                        .add("offset", (offset + 3) * 4); // +3 for header, *4 for word size (INLINE TEMPLATE)
+                offset = (classSymbol.attributeOffsets.get(idName) + 3) * 4;
+                baseReg = "$s0"; // heap
             }
             case MethodSymbol methodSymbol -> {
-                var offset = methodSymbol.formalsOffsets.get(idSymbol.getName());
-                return new ST("    lw      $a0 <offset>($fp)")
-                        .add("offset", (offset + 3) * 4); // +3 for ra fp and saved s0, *4 for word size (INLINE TEMPLATE)
+                offset = (methodSymbol.formalsOffsets.get(idName) + 3) * 4;
+                baseReg = "$fp"; // stack frame
             }
             case DefaultScope defaultScope -> {
-                var offsetList = localsOffsets.get(idSymbol.getName());
-                var offset = offsetList.getLast() * -4; // relative to $fp
-                return new ST("    lw      $a0 <offset>($fp)")
-                        .add("offset", offset); // (INLINE TEMPLATE)
+                offset = localsOffsets.get(idName).getLast() * -4;
+                baseReg = "$fp"; // stack frame
             }
             default -> {
                 return null;
             }
         }
+        return templates.getInstanceOf("loadAtOffset")
+                .add("offset", offset)
+                .add("reg", baseReg);
     }
 
     @Override
@@ -158,33 +162,33 @@ public class AsmGenVisitor implements ASTVisitor<ST> {
     @Override
     public ST visit(ASTNode.Assign assign) {
         var idSymbol = (IdSymbol) assign.id.scope.lookup(assign.id.token.getText());
-        switch (assign.id.scope.geIdMemoryScope(idSymbol.getName())) {
+        var idName = idSymbol.getName();
+
+        var idDefinitionScope = assign.id.scope.geIdMemoryScope(idName);
+        int offset;
+        String baseReg;
+
+        switch (idDefinitionScope) {
             case ClassSymbol classSymbol -> {
-                var offset = classSymbol.attributeOffsets.get(idSymbol.getName());
-                return templates.getInstanceOf("assignAtOffset")
-                        .add("initExpr", assign.expr.accept(this))
-                        .add("offset", (offset + 3) * 4) // +3 for header, *4 for word size
-                        .add("reg", "$s0"); // heap
+                offset = (classSymbol.attributeOffsets.get(idName) + 3) * 4;
+                baseReg = "$s0"; // heap
             }
             case MethodSymbol methodSymbol -> {
-                var offset = methodSymbol.formalsOffsets.get(idSymbol.getName());
-                return templates.getInstanceOf("assignAtOffset")
-                        .add("initExpr", assign.expr.accept(this))
-                        .add("offset", (offset + 3) * 4) // +3 for ra fp and saved s0, *4 for word size
-                        .add("reg", "$fp"); // stack frame
+                offset = (methodSymbol.formalsOffsets.get(idName) + 3) * 4;
+                baseReg = "$fp"; // stack frame
             }
             case DefaultScope defaultScope -> {
-                var offsetList = localsOffsets.get(idSymbol.getName());
-                var offset = offsetList.getLast() * -4; // relative to $fp
-                return templates.getInstanceOf("assignAtOffset")
-                        .add("initExpr", assign.expr.accept(this))
-                        .add("offset", offset) // relative to $fp
-                        .add("reg", "$fp"); // stack frame
+                offset = localsOffsets.get(idName).getLast() * -4;
+                baseReg = "$fp"; // stack frame
             }
             default -> {
                 return null;
             }
         }
+        return templates.getInstanceOf("assignAtOffset")
+                .add("initExpr", assign.expr.accept(this))
+                .add("offset", offset)
+                .add("reg", baseReg);
     }
 
     @Override
@@ -316,7 +320,7 @@ public class AsmGenVisitor implements ASTVisitor<ST> {
             dispatchTemplate.add("prepare", actualTemplate);
         });
 
-        return dispatchTemplate.add("prepare", "    move    $a0 $s0"); // Load self into $a0 (INLINE TEMPLATE)
+        return dispatchTemplate.add("prepare", templates.getInstanceOf("loadSelf")); // Load self into $a0
     }
 
     @Override
@@ -333,13 +337,14 @@ public class AsmGenVisitor implements ASTVisitor<ST> {
     }
 
     private ST choseDefaultInit(String typeName) {
-        // (INLINE TEMPLATE)
-        return switch (typeName) {
-            case "Int"      -> new ST("    la      $a0 int_const0");
-            case "String"   -> new ST("    la      $a0 str_const0");
-            case "Bool"     -> new ST("    la      $a0 bool_const0");
-            default         -> new ST("    li      $a0 0");
+        // (INLINE TEMPLATES)
+        var label = switch (typeName) {
+            case "Int"      -> "int_const0";
+            case "String"   -> "str_const0";
+            case "Bool"     -> "bool_const0";
+            default         -> 0; // null for objects
         };
+        return templates.getInstanceOf("literal").add("label", label);
     }
 
     @Override
@@ -415,7 +420,7 @@ public class AsmGenVisitor implements ASTVisitor<ST> {
                 .filter(Objects::nonNull)
                 .forEach(instr -> initST.add("instr", instr));
 
-        initST.add("instr", "    move    $a0 $s0"); // Return self (INLINE TEMPLATE)
+        initST.add("instr", templates.getInstanceOf("loadSelf")); // Load self into $a0
         objInitsST.add(initST);
 
         // Generate code for methods

@@ -234,6 +234,14 @@ assignAtOffset(initExpr, offset, reg) ::= <<
     sw      $a0 <offset>(<reg>)
 >>
 
+loadAtOffset(offset, reg) ::= <<
+    lw      $a0 <offset>(<reg>)
+>>
+
+loadSelf() ::= <<
+    move    $a0 $s0
+>>
+
 dispatch(prepare, label, filename, lineNumber, methodOffset, staticClass) ::= <<
 <prepare; separator="\n">
     bnez    $a0 dispatch<label>
